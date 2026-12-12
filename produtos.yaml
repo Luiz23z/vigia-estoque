@@ -1,0 +1,23 @@
+# Lista de produtos vigiados: UM LINK POR LINHA, com "- " na frente.
+# O script descobre sozinho se está disponível ou esgotado.
+#
+# - https://www.loja-exemplo.com.br/produto/tenis-x
+# - https://www.outra-loja.com/products/camiseta?variant=123456
+#
+# Dicas:
+# - Tamanho/cor específico: escolha o tamanho no site e copie o link que
+#   aparece depois de escolher (muitas lojas mudam o link, ex.: ?variant=...).
+# - Se o script avisar que não consegue conferir um produto, troque a linha
+#   dele por um bloco com mais detalhes (todos os campos são opcionais):
+#
+# - url: https://www.loja-exemplo.com.br/produto/tenis-x
+#   nome: Tênis X tamanho 42              # nome que aparece no aviso
+#   esgotado_se_tiver: "Esgotado"         # texto que aparece quando NÃO tem
+#   disponivel_se_tiver: "Comprar"        # texto que só aparece quando TEM
+#   navegador: true                       # abre direto no navegador invisível
+#   procurar_no_html: true                # procura o texto no código da página
+#   obs: "tamanho 42"                     # aparece junto no aviso
+#   404_e_esgotado: true                  # página sumiu = esgotado
+
+
+- https://smmshiba.com/products/gmail-us-2004-2009-2fa-ads-507
