@@ -635,6 +635,17 @@ def main() -> int:
             pass
     args = sys.argv[1:]
 
+    # Algo que não é comando nem link (ex.: uma chave colada no lugar errado):
+    # para tudo, sem repetir na tela o que foi digitado.
+    conhecidos = {"--configurar", "--chave-ytseller", "--ytseller", "--teste", "--ver"}
+    opcoes_ruins = [a for a in args if a.startswith("-") and a not in conhecidos]
+    palavras_soltas = [a for a in args if not a.startswith(("-", "http"))]
+    if opcoes_ruins or (palavras_soltas and "--ytseller" not in args):  # palavras só no filtro
+        print("Não reconheci o que foi digitado depois de 'python vigia.py' (não vou mostrar aqui,")
+        print("caso seja uma chave). Nada foi conferido nem gravado.")
+        print("Comandos: --ver | --teste | --configurar | --chave-ytseller | --ytseller [nome] | \"link\"")
+        return 1
+
     if "--configurar" in args:
         return configurar()
     if "--chave-ytseller" in args:
