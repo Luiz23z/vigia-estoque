@@ -4,6 +4,10 @@
 # - https://www.loja-exemplo.com.br/produto/tenis-x
 # - https://www.outra-loja.com/products/camiseta?variant=123456
 #
+# Loja ytseller (pela API): em vez do link, o número do produto.
+# Para ver os números: python vigia.py --ytseller
+# - ytseller: 5
+#
 # Dicas:
 # - Tamanho/cor específico: escolha o tamanho no site e copie o link que
 #   aparece depois de escolher (muitas lojas mudam o link, ex.: ?variant=...).

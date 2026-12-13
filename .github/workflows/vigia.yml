@@ -37,6 +37,7 @@ jobs:
         env:
           TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          YTSELLER_KEY: ${{ secrets.YTSELLER_KEY }}
         run: python vigia.py
 
       - name: Gravar estado (se mudou)

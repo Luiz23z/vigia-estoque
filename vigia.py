@@ -125,6 +125,14 @@ def ler_segredos_locais() -> None:
             os.environ.setdefault(chave.strip(), valor.strip())
 
 
+def gravar_segredos(**valores: str) -> None:
+    """Atualiza só as linhas pedidas do .env, mantendo as outras chaves."""
+    linhas = ARQ_SEGREDOS.read_text(encoding="utf-8").splitlines() if ARQ_SEGREDOS.exists() else []
+    linhas = [l for l in linhas if l.split("=", 1)[0].strip() not in valores]
+    linhas += [f"{k}={v}" for k, v in valores.items()]
+    ARQ_SEGREDOS.write_text("\n".join(linhas) + "\n", encoding="utf-8")
+
+
 def configurar() -> int:
     """Pede o token, descobre o chat_id sozinho e manda uma mensagem de teste."""
     import getpass
@@ -167,7 +175,7 @@ def configurar() -> int:
     if not mandar_telegram("🔔 Teste da vigia de estoque: o bot está funcionando!"):
         print("Achei tudo, mas a mensagem de teste não foi. Tente de novo.")
         return 1
-    ARQ_SEGREDOS.write_text(f"TELEGRAM_TOKEN={token}\nTELEGRAM_CHAT_ID={chat_id}\n", encoding="utf-8")
+    gravar_segredos(TELEGRAM_TOKEN=token, TELEGRAM_CHAT_ID=chat_id)
     print("\nPronto! Chegou uma mensagem de teste no seu Telegram.")
     print(f"Seu chat_id é: {chat_id}  (vai precisar dele no GitHub)")
     print("Token e chat_id ficaram guardados no arquivo .env, só no seu PC.")
@@ -478,6 +486,126 @@ def salvar_estado(estado: dict) -> None:
     )
 
 
+# ---------- loja por API: ytseller ----------
+# Só usa a consulta "products" (leitura). O robô NUNCA faz pedido nem mexe no saldo.
+
+YTSELLER_API = "https://ytseller.com/api/v2"
+_ytseller_cache: list | None = None
+_ytseller_erro: Exception | None = None  # se falhou, não pergunta de novo na mesma rodada
+
+
+def campo(item: dict, *nomes):
+    """A documentação da loja aparece traduzida; aceita o nome em inglês ou em português."""
+    for n in nomes:
+        if n in item:
+            return item[n]
+    return None
+
+
+def produtos_ytseller() -> list:
+    global _ytseller_erro
+    if _ytseller_cache is not None:
+        return _ytseller_cache
+    if _ytseller_erro is not None:
+        raise _ytseller_erro
+    try:
+        return _buscar_ytseller()
+    except Exception as e:
+        _ytseller_erro = e
+        raise
+
+
+def _buscar_ytseller() -> list:
+    global _ytseller_cache
+    chave = os.environ.get("YTSELLER_KEY", "").strip()
+    if not chave:
+        raise ValueError("falta a chave da API da ytseller (rode: python vigia.py --chave-ytseller)")
+    r = requests.post(YTSELLER_API, data={"key": chave, "action": "products"},
+                      headers={"User-Agent": AGENTE}, timeout=30)
+    r.raise_for_status()
+    dados = r.json()
+    if isinstance(dados, dict) and dados.get("error"):
+        raise ValueError(f"a loja respondeu: {dados['error']}")
+    if isinstance(dados, dict):  # caso a lista venha dentro de um campo
+        dados = next((v for v in dados.values() if isinstance(v, list)), None)
+    if not isinstance(dados, list):
+        raise ValueError("a API respondeu num formato que eu não conheço")
+    _ytseller_cache = dados
+    return dados
+
+
+def estoque_ytseller(item: dict) -> tuple[str, int | None]:
+    """Devolve ('disponivel'|'esgotado', quantidade ou None)."""
+    bruto = campo(item, "inventory", "inventário", "inventario", "stock", "estoque")
+    try:
+        qtd = None if bruto in (None, "", "null") else int(float(str(bruto).replace(",", ".")))
+    except ValueError:
+        qtd = None
+    status = sem_acento(str(campo(item, "status") or ""))
+    if any(p in status for p in ("out", "esgot", "sold", "indispon", "sem estoque", "inactive", "disabled")):
+        return "esgotado", qtd
+    if qtd is not None:
+        return ("disponivel" if qtd > 0 else "esgotado"), qtd
+    if any(p in status for p in ("in stock", "em estoque", "available", "disponivel", "active")):
+        return "disponivel", qtd
+    raise ValueError(f"não entendi o status do produto: {status!r}")
+
+
+def conferir_ytseller(produto: dict) -> dict:
+    numero = str(produto["ytseller"]).strip()
+    for item in produtos_ytseller():
+        if str(campo(item, "product", "produto", "id", "service")).strip() == numero:
+            status, qtd = estoque_ytseller(item)
+            nome = campo(item, "name", "nome")
+            return {"status": status, "titulo": nome,
+                    "metodo": "API da loja" + (f" (estoque: {qtd})" if qtd is not None else ""),
+                    "extra": f"Estoque: {qtd}" if qtd else None}
+    raise ValueError(f"o produto {numero} não existe (mais) na lista da loja")
+
+
+def listar_ytseller() -> int:
+    """Mostra na SUA tela os produtos da loja, para você achar o número."""
+    try:
+        itens = produtos_ytseller()
+    except Exception as e:
+        print(f"Não consegui ler os produtos: {e}")
+        return 1
+    filtro = sem_acento(" ".join(a for a in sys.argv[2:] if not a.startswith("--")))
+    print(f"{'Nº':>6}  {'Estoque':<18}  {'Preço':>8}  Nome")
+    for item in itens:
+        nome = str(campo(item, "name", "nome") or "")
+        if filtro and filtro not in sem_acento(nome):
+            continue
+        try:
+            status, qtd = estoque_ytseller(item)
+            est = f"{status} ({qtd})" if qtd is not None else status
+        except ValueError:
+            est = str(campo(item, "status"))
+        print(f"{str(campo(item, 'product', 'produto', 'id', 'service')):>6}  {est:<18}  "
+              f"{str(campo(item, 'rate', 'taxa') or ''):>8}  {nome[:70]}")
+    print("\nPara vigiar um produto, coloque no produtos.yaml:  - ytseller: NÚMERO")
+    return 0
+
+
+def chave_ytseller() -> int:
+    import getpass
+    print("Cole a chave da API da ytseller e aperte Enter.")
+    print("(Por segurança, nada aparece na tela enquanto você cola. É normal.)")
+    chave = getpass.getpass("Chave: ").strip()
+    if len(chave) < 10:
+        print(f"Isso não parece uma chave (recebi {len(chave)} caracteres). Rode de novo.")
+        return 1
+    os.environ["YTSELLER_KEY"] = chave
+    try:
+        produtos_ytseller()
+    except Exception as e:
+        print(f"A loja não aceitou: {e}")
+        return 1
+    gravar_segredos(YTSELLER_KEY=chave)
+    print("Chave certa! Ficou guardada no arquivo .env, só no seu PC.\n")
+    return listar_ytseller()
+
+
 def carregar_produtos(args: list[str]) -> list[dict]:
     links_avulsos = [a for a in args if a.startswith("http")]
     if links_avulsos:
@@ -487,6 +615,9 @@ def carregar_produtos(args: list[str]) -> list[dict]:
     for i, item in enumerate(itens):
         if isinstance(item, str) and item.strip().startswith("http"):
             produtos.append({"url": item.strip()})
+        elif isinstance(item, dict) and item.get("ytseller") is not None:
+            produtos.append({**item, "url": "https://ytseller.com",
+                             "_chave": f"ytseller:{item['ytseller']}"})
         elif isinstance(item, dict) and item.get("url"):
             produtos.append(item)
         else:
@@ -506,7 +637,11 @@ def main() -> int:
 
     if "--configurar" in args:
         return configurar()
+    if "--chave-ytseller" in args:
+        return chave_ytseller()
     ler_segredos_locais()
+    if "--ytseller" in args:
+        return listar_ytseller()
 
     if "--teste" in args:
         ok = mandar_telegram("🔔 Teste da vigia de estoque: o bot está funcionando!")
@@ -524,13 +659,14 @@ def main() -> int:
         for p in produtos:
             url = p["url"]
             # Nome + link: dá pra vigiar dois tamanhos da mesma página separadamente.
-            chave = f"{p['nome']} | {url}" if p.get("nome") else url
+            chave = p.get("_chave") or (f"{p['nome']} | {url}" if p.get("nome") else url)
             chaves_atuais.add(chave)
             anterior = estado.get(chave, {})
-            nome = p.get("nome") or anterior.get("nome") or url
+            nome = p.get("nome") or anterior.get("nome") or (
+                f"ytseller produto {p['ytseller']}" if "ytseller" in p else url)
 
             try:
-                res = conferir(p, nav)
+                res = conferir_ytseller(p) if "ytseller" in p else conferir(p, nav)
             except Exception as e:
                 falhas = anterior.get("falhas", 0) + 1
                 print(f"[{nome}] NÃO CONSEGUI ({falhas}x seguidas): {e}")
@@ -541,13 +677,15 @@ def main() -> int:
                     mandar_telegram(
                         f"⚠️ Não consigo conferir \"{nome}\" ({falhas} tentativas seguidas).\n"
                         f"Motivo: {str(e)[:150]}\n"
-                        f"Dica: no produtos.yaml, adicione o texto que aparece quando está esgotado "
-                        f"(esgotado_se_tiver) ou navegador: true.\n{url}"
+                        + ("" if "ytseller" in p else
+                           "Dica: no produtos.yaml, adicione o texto que aparece quando está esgotado "
+                           "(esgotado_se_tiver) ou navegador: true.\n")
+                        + url
                     )
                 estado[chave] = {**anterior, "nome": nome, "falhas": falhas, "ultimo_erro": str(e)[:200]}
                 continue
 
-            if not p.get("nome") and res["titulo"] and nome == url:
+            if not p.get("nome") and res["titulo"] and (nome == url or "ytseller" in p):
                 nome = res["titulo"]
             status = res["status"]
             print(f"[{nome}] {status.upper()}  (descobri por: {res['metodo']})")
@@ -557,7 +695,7 @@ def main() -> int:
             status_antes = anterior.get("status")
             if status == "disponivel" and status_antes != "disponivel":
                 extra = " (já estava disponível na primeira conferência)" if status_antes is None else ""
-                obs = f"\n{p['obs']}" if p.get("obs") else ""
+                obs = "".join(f"\n{t}" for t in (res.get("extra"), p.get("obs")) if t)
                 mandar_telegram(f"✅ VOLTOU AO ESTOQUE: {nome}{extra}{obs}\n{url}")
             elif status_antes is None:
                 mandar_telegram(f"👀 Vigiando: {nome}\nEstá esgotado agora; aviso quando voltar.\n{url}")
